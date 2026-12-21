@@ -1,0 +1,83 @@
+"""Tests for POST /api/sticker/cutout (background removal)."""
+
+import io
+
+import pytest
+from PIL import Image
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.routes import sticker as sticker_route
+from app.services import image_service
+
+client = TestClient(app)
+
+
+def _png_bytes(size=(64, 64), color=(200, 40, 40)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_cutout_requires_a_file():
+    response = client.post("/api/sticker/cutout")
+    assert response.status_code == 422
+
+
+def test_cutout_rejects_non_image(monkeypatch):
+    response = client.post(
+        "/api/sticker/cutout",
+        files={"file": ("evil.exe", b"not an image at all", "application/octet-stream")},
+    )
+    assert response.status_code == 400
+    assert "not a valid image" in response.json()["detail"]
+
+
+def test_cutout_rejects_oversized_upload(monkeypatch):
+    monkeypatch.setattr(image_service, "MAX_UPLOAD_BYTES", 100)
+    response = client.post(
+        "/api/sticker/cutout",
+        files={"file": ("big.png", _png_bytes((64, 64)), "image/png")},
+    )
+    assert response.status_code == 413
+    assert "10 MB" in response.json()["detail"]
+
+
+def test_cutout_returns_rgba_png_with_transparency(monkeypatch):
+    """Real segmentation path: input JPEG in -> RGBA PNG (alpha) out."""
+    # Use a small solid-color image so the real U2Net session runs quickly.
+    buf = io.BytesIO()
+    Image.new("RGB", (96, 96), (30, 120, 220)).save(buf, format="JPEG")
+    response = client.post(
+        "/api/sticker/cutout",
+        files={"file": ("photo.jpg", buf.getvalue(), "image/jpeg")},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    body = response.content
+    assert body[:8] == b"\x89PNG\r\n\x1a\n"  # genuinely a PNG, not renamed bytes
+    # color type at byte 25 of a PNG header: 6 = RGBA (alpha channel present)
+    assert body[25] == 6
+    out = Image.open(io.BytesIO(body))
+    assert out.mode == "RGBA"
+
+
+def test_cutout_error_maps_to_safe_message(monkeypatch):
+    def boom(_data):
+        raise image_service.CutoutError("Background removal failed. Please try another image.", 502)
+
+    monkeypatch.setattr("app.routes.sticker.extract_subject", boom)
+    response = client.post(
+        "/api/sticker/cutout",
+        files={"file": ("photo.jpg", _png_bytes(), "image/png")},
+    )
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert "Background removal failed" in detail
+    assert "Traceback" not in detail
+
+
+def test_cutout_is_separate_from_caption_service():
+    """Image processing must not leak into the Gemini caption service."""
+    assert not hasattr(image_service, "generate_content")
+    assert "image_service" not in dir(__import__("app.services.meme_service", fromlist=["x"]))

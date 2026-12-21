@@ -60,9 +60,12 @@ export default function ResultSection({ result, loading, error, onRetry }: Props
       </div>
 
       {isSticker ? (
+        // No key: the component stays mounted so the extracted cutout survives
+        // punchline switches (only the text prop changes -> canvas redraw).
         <StickerPreview
-          text={result.sticker?.text || caption}
+          text={caption}
           emoji={result.sticker?.emoji || "😂"}
+          index={selected + 1}
         />
       ) : (
         <MemePreview

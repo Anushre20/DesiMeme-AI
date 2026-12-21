@@ -18,3 +18,21 @@ export async function generateContent(
 
   return response.json();
 }
+
+/** Ask the backend to remove an image's background; returns an RGBA PNG blob. */
+export async function removeBackground(file: File): Promise<Blob> {
+  const form = new FormData();
+  form.append("file", file);
+
+  const response = await fetch(`${API_BASE_URL}/api/sticker/cutout`, {
+    method: "POST",
+    body: form,
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null);
+    throw new Error(errorData?.detail || "Background removal failed. Please try another image.");
+  }
+
+  return response.blob();
+}

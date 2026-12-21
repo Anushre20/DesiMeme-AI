@@ -296,6 +296,128 @@ export interface StickerDrawOptions {
   emoji: string;
 }
 
+/** Load an image from a URL/blob URL (rejects on decode failure). */
+export function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Could not load the sticker image."));
+    img.src = src;
+  });
+}
+
+/** Bounding box of opaque pixels (alpha > 10) - the subject's real silhouette. */
+function opaqueBBox(img: HTMLImageElement): { x: number; y: number; w: number; h: number } | null {
+  const off = document.createElement("canvas");
+  off.width = img.naturalWidth;
+  off.height = img.naturalHeight;
+  const octx = off.getContext("2d");
+  if (!octx) return null;
+  octx.drawImage(img, 0, 0);
+  const { data } = octx.getImageData(0, 0, off.width, off.height);
+  let minX = off.width, minY = off.height, maxX = -1, maxY = -1;
+  for (let y = 0; y < off.height; y++) {
+    for (let x = 0; x < off.width; x++) {
+      if (data[(y * off.width + x) * 4 + 3] > 10) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0 || maxY < 0) return null;
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+/** White silhouette of a cutout (alpha channel preserved, RGB forced white). */
+function whiteSilhouette(img: HTMLImageElement): HTMLCanvasElement {
+  const sil = document.createElement("canvas");
+  sil.width = img.naturalWidth;
+  sil.height = img.naturalHeight;
+  const sctx = sil.getContext("2d")!;
+  sctx.drawImage(img, 0, 0);
+  sctx.globalCompositeOperation = "source-in";
+  sctx.fillStyle = "#ffffff";
+  sctx.fillRect(0, 0, sil.width, sil.height);
+  return sil;
+}
+
+export interface CutoutStickerDrawOptions {
+  canvas: HTMLCanvasElement;
+  /** RGBA subject cutout produced by the backend background-removal service. */
+  cutout: HTMLImageElement;
+  text: string;
+}
+
+/**
+ * WhatsApp-style sticker: the extracted subject keeps its natural silhouette,
+ * gets a uniform white border stamped around the alpha edge, and the punchline
+ * sits in a dedicated zone below the subject so it never covers it.
+ */
+export function drawCutoutSticker({ canvas, cutout, text }: CutoutStickerDrawOptions): void {
+  const size = STICKER_SIZE;
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas drawing is not supported in this browser.");
+  ctx.clearRect(0, 0, size, size);
+
+  const bbox = opaqueBBox(cutout);
+  if (!bbox) throw new Error("No subject found in the processed image.");
+
+  const margin = Math.round(size * 0.06);
+  const subjectZoneH = Math.round(size * 0.64); // subject lives here, text below
+  const availW = size - margin * 2;
+  const availH = subjectZoneH - margin;
+  const scale = Math.min(availW / bbox.w, availH / bbox.h);
+  const dw = bbox.w * scale;
+  const dh = bbox.h * scale;
+  const dx = (size - dw) / 2;
+  const dy = margin + (subjectZoneH - margin) / 2 - dh / 2;
+
+  // Uniform white die-cut border: stamp the white silhouette in a ring so the
+  // outline follows the subject's natural shape (not a circle/square).
+  // Source rect (bbox) must map to dest (dx, dy) so border hugs the subject.
+  const sil = whiteSilhouette(cutout);
+  const border = Math.max(8, Math.round(size * 0.02));
+  const stamps = 20;
+  for (let i = 0; i < stamps; i++) {
+    const a = (i / stamps) * TAU;
+    ctx.drawImage(
+      sil,
+      bbox.x, bbox.y, bbox.w, bbox.h,
+      dx + Math.cos(a) * border,
+      dy + Math.sin(a) * border,
+      dw, dh
+    );
+  }
+
+  // The subject itself, unaltered.
+  ctx.drawImage(cutout, bbox.x, bbox.y, bbox.w, bbox.h, dx, dy, dw, dh);
+
+  // Punchline below the subject - never overlaps it.
+  const textZoneTop = subjectZoneH + Math.round(size * 0.02);
+  const maxTextW = size - margin * 2;
+  const maxTextH = size - margin - textZoneTop;
+  const phrase = text.toUpperCase().trim();
+  let fontSize = Math.round(size * 0.075);
+  let lines: string[] = [];
+  let lineHeight = 0;
+  for (;;) {
+    ctx.font = memeFont(fontSize);
+    lines = wrapWords(ctx, phrase, maxTextW);
+    lineHeight = Math.round(fontSize * 1.1);
+    const blockH = lines.length * lineHeight;
+    if ((lines.length <= 3 && blockH <= maxTextH) || fontSize <= Math.round(size * 0.038)) break;
+    fontSize -= 2;
+  }
+  if (lines.length) {
+    const blockTop = textZoneTop + Math.max(0, (maxTextH - lines.length * lineHeight) / 2);
+    paintLines(ctx, lines, size / 2, blockTop + lineHeight / 2, fontSize, lineHeight);
+  }
+}
+
 export function drawSticker({ canvas, text, emoji }: StickerDrawOptions): void {
   const size = STICKER_SIZE;
   const c = size / 2;

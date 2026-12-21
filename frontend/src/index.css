@@ -99,6 +99,22 @@ textarea::placeholder { color: #b6a69a; }
 .preview-error { margin: 0; color: #c0392b; font-size: 12px; }
 .preview-actions { display: flex; justify-content: flex-end; }
 
+/* sticker upload + cutout flow */
+.sticker-upload-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sticker-upload-row .hint { color: var(--muted); font-size: 11px; }
+.sticker-upload-row .tpl input[type="file"] { display: none; }
+.sticker-upload-row .tpl:has(input:disabled) { opacity: .6; cursor: progress; }
+.original-thumb { position: relative; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: #fff; border-radius: 20px; padding: 4px 8px 4px 4px; }
+.original-thumb img { width: 30px; height: 30px; object-fit: cover; border-radius: 50%; }
+.original-label { font-size: 11px; font-weight: 700; color: var(--muted); }
+.thumb-clear { display: grid; place-items: center; border: 0; background: #fff2e5; color: #a85a2c; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
+.thumb-clear:disabled { opacity: .5; }
+.processing-note { display: inline-flex; align-items: center; gap: 7px; margin: 0; color: var(--saffron-dark); font-size: 12px; font-weight: 700; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.sticker-punchline { margin: 0; color: var(--ink); font-size: 13px; line-height: 1.5; }
+.sticker-punchline .eyebrow { display: inline-block; margin-right: 6px; }
+
 footer { display: flex; justify-content: space-between; color: #b1a195; font-size: 11px; padding: 28px 5px 12px; }
 footer span:first-child { font-weight: 800; color: #9b7e68; }
 @media (max-width: 600px) {
@@ -110,6 +126,8 @@ footer span:first-child { font-weight: 800; color: #9b7e68; }
   .tab { font-size: 12px; padding: 9px 5px; }
   .caption-option { padding: 10px; gap: 8px; }
   .sticker-canvas { width: 82%; margin: 12px auto; }
+  .sticker-upload-row { gap: 8px; }
+  .sticker-upload-row .hint { width: 100%; }
   .template-row { gap: 6px; }
   .tpl { font-size: 11px; padding: 6px 9px; }
   .preview-actions .generate-btn { width: 100%; justify-content: center; }
