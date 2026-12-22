@@ -6,8 +6,9 @@ ONNX) so the extracted subject keeps its natural silhouette with a true alpha
 channel.
 
 The model (``u2netp``, ~4.4 MB by default - see ``Settings.cutout_model``) is
-downloaded automatically by rembg on first use to ``~/.rembg/models/`` and
-cached for every later run.
+bundled with the repo under ``backend/assets/rembg/`` and loaded from there,
+so no download happens at runtime (``REMBG_HOME`` points at the bundle when no
+explicit value is set).
 
 Memory notes (low-memory hosts such as Render free = 512 MB):
 - rembg/onnxruntime are imported lazily, so text-only generation never pays
@@ -20,6 +21,7 @@ import io
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 
 from PIL import Image
@@ -46,6 +48,17 @@ _session = None
 _session_lock = threading.Lock()
 # Serializes inference so concurrent uploads can't multiply peak memory.
 _inference_lock = threading.Lock()
+
+# Live progress of the most recent cutout request, exposed through /health so
+# a stuck request can be located without server-log access (e.g. on Render).
+_PROGRESS: dict[str, object] = {"stage": "idle", "ms": 0, "at": 0.0}
+
+
+def _mark(stage: str, t0: float) -> None:
+    _PROGRESS["stage"] = stage
+    _PROGRESS["ms"] = int((time.monotonic() - t0) * 1000)
+    _PROGRESS["at"] = time.time()
+    logger.info("cutout stage=%s after %dms", stage, _PROGRESS["ms"])
 
 # Model bundled with the repo (backend/assets/rembg/models/<name>/<name>.onnx).
 # Using it removes the runtime download: on some hosts (observed on Render)
@@ -97,6 +110,8 @@ def extract_subject(data: bytes) -> bytes:
         raise CutoutError("Image is too large. Maximum size is 10 MB.", 413)
     if not data:
         raise CutoutError("No image received.", 400)
+    t0 = time.monotonic()
+    _PROGRESS.update({"stage": "received", "ms": 0, "at": time.time()})
 
     try:
         image = Image.open(io.BytesIO(data))
@@ -105,6 +120,7 @@ def extract_subject(data: bytes) -> bytes:
         raise CutoutError(
             "That file is not a valid image. Use JPG, PNG or WEBP.", 400
         ) from exc
+    _mark("decoded", t0)
 
     if image.format not in ALLOWED_FORMATS:
         raise CutoutError("Unsupported image format. Use JPG, PNG or WEBP.", 415)
@@ -119,8 +135,12 @@ def extract_subject(data: bytes) -> bytes:
         # Imported here alongside the lazy session load (see module docstring).
         from rembg import remove
 
+        _mark("rembg_imported", t0)
         with _inference_lock:
-            cutout = remove(image, session=_get_session(), post_process_mask=True)
+            session = _get_session()
+            _mark("session_ready", t0)
+            cutout = remove(image, session=session, post_process_mask=True)
+            _mark("inference_done", t0)
     except CutoutError:
         raise
     except Exception as exc:  # noqa: BLE001 - model/runtime failure
@@ -134,5 +154,6 @@ def extract_subject(data: bytes) -> bytes:
 
     out = io.BytesIO()
     cutout.save(out, format="PNG", optimize=True)
+    _mark("saved", t0)
     logger.info("Extracted subject: %s -> %d bytes PNG", cutout.size, out.tell())
     return out.getvalue()
