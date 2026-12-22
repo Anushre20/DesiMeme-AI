@@ -1,9 +1,34 @@
+import os
 import resource
 import sys
+import threading
+from pathlib import Path
 
 from fastapi import APIRouter
 
 router = APIRouter(tags=["Health"])
+
+
+def _cgroup_cpu() -> str | None:
+    """CPU allowance of this container (cgroup v2 then v1), e.g. '100000 100000'."""
+    for path in (
+        Path("/sys/fs/cgroup/cpu.max"),
+        Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"),
+    ):
+        try:
+            raw = path.read_text(encoding="ascii").strip()
+        except OSError:
+            continue
+        if path.name == "cpu.cfs_quota_us":
+            try:
+                period = Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(
+                    encoding="ascii"
+                ).strip()
+            except OSError:
+                period = "?"
+            return f"{raw} {period}"
+        return raw
+    return None
 
 
 def _peak_rss_mb() -> float:
@@ -38,5 +63,8 @@ def health_check():
         "rss_mb": _current_rss_mb(),
         "peak_rss_mb": _peak_rss_mb(),
         "model_loaded": image_service._session is not None,
+        "threads": threading.active_count(),
+        "cpu_count": os.cpu_count(),
+        "cgroup_cpu": _cgroup_cpu(),
         "last_cutout": dict(image_service._PROGRESS),
     }

@@ -133,6 +133,10 @@ def extract_subject(data: bytes) -> bytes:
 
     try:
         # Imported here alongside the lazy session load (see module docstring).
+        _mark("pre_import", t0)
+        import onnxruntime  # noqa: F401  (imported first: biggest dependency)
+
+        _mark("ort_imported", t0)
         from rembg import remove
 
         _mark("rembg_imported", t0)
