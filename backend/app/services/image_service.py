@@ -18,6 +18,7 @@ Memory notes (low-memory hosts such as Render free = 512 MB):
 """
 
 import io
+import json
 import logging
 import os
 import threading
@@ -51,14 +52,29 @@ _inference_lock = threading.Lock()
 
 # Live progress of the most recent cutout request, exposed through /health so
 # a stuck request can be located without server-log access (e.g. on Render).
+# Mirrored to a file: when the process is OOM-killed the in-memory state dies
+# with it, but /tmp survives a restart on the same instance.
 _PROGRESS: dict[str, object] = {"stage": "idle", "ms": 0, "at": 0.0}
+_PROGRESS_FILE = Path("/tmp/desimeme_cutout_progress.json")
 
 
 def _mark(stage: str, t0: float) -> None:
-    _PROGRESS["stage"] = stage
-    _PROGRESS["ms"] = int((time.monotonic() - t0) * 1000)
-    _PROGRESS["at"] = time.time()
+    import resource as _resource
+    import sys as _sys
+
+    peak = _resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss
+    rss = round(peak / (1024 * 1024 if _sys.platform == "darwin" else 1024), 1)
+    _PROGRESS.update(
+        {"stage": stage, "ms": int((time.monotonic() - t0) * 1000), "at": time.time()}
+    )
     logger.info("cutout stage=%s after %dms", stage, _PROGRESS["ms"])
+    try:
+        _PROGRESS_FILE.write_text(
+            json.dumps({**_PROGRESS, "peak_rss_mb": rss, "pid": os.getpid()}),
+            encoding="utf-8",
+        )
+    except OSError:  # never fail a cutout because of diagnostics
+        pass
 
 # Model bundled with the repo (backend/assets/rembg/models/<name>/<name>.onnx).
 # Using it removes the runtime download: on some hosts (observed on Render)

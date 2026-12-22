@@ -57,6 +57,16 @@ def health_check():
     # watch memory headroom (Render free = 512 MB) and locate a stuck cutout.
     from app.services import image_service
 
+    # The file version survives an OOM restart of this process, so it shows
+    # the stage the previous process died at.
+    last_attempt: dict | None = None
+    try:
+        import json as _json
+
+        last_attempt = _json.loads(image_service._PROGRESS_FILE.read_text("utf-8"))
+    except (OSError, ValueError):
+        pass
+
     return {
         "status": "ok",
         "message": "DesiMeme AI backend is running",
@@ -67,4 +77,5 @@ def health_check():
         "cpu_count": os.cpu_count(),
         "cgroup_cpu": _cgroup_cpu(),
         "last_cutout": dict(image_service._PROGRESS),
+        "last_attempt_before_restart": last_attempt,
     }
