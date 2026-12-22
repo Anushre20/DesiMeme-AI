@@ -53,7 +53,7 @@ def test_exclude_captions_reaches_prompt_and_are_excluded(monkeypatch):
     monkeypatch.setattr(meme_service.settings, "ai_api_key", "test-key")
     monkeypatch.setattr(meme_service.time, "sleep", lambda _s: None)
 
-    def fake_gemini(prompt: str, mode: str):
+    def fake_gemini(prompt: str, mode: str, timeout_ms: int = 0):
         # first attempt returns a mix: one repeat (reworded), four fresh ones
         return (
             [
@@ -113,7 +113,7 @@ def test_retry_uses_stronger_novelty_instruction(monkeypatch):
 
     calls: list[str] = []
 
-    def fake_gemini(prompt: str, mode: str):
+    def fake_gemini(prompt: str, mode: str, timeout_ms: int = 0):
         calls.append(prompt)
         if len(calls) == 1:
             return (list(OLD_BATCH), None)  # first attempt: all duplicates

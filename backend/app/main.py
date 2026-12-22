@@ -21,10 +21,13 @@ app = FastAPI(
 # is already in use, and browsers may reach it via localhost, 127.0.0.1 or
 # [::1]. Allow any local dev origin by port while still pinning the configured
 # production origin from .env (FRONTEND_URL) - never a global wildcard.
+# The Vercel deployment origin is listed explicitly so production works even
+# when FRONTEND_URL is unset on the hosting provider.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         settings.frontend_url,
+        "https://desimemeai.vercel.app",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ],

@@ -19,7 +19,13 @@ logger = logging.getLogger("desimeme.meme_service")
 CAPTION_COUNT = 5
 MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = 2
-REQUEST_TIMEOUT_MS = 90_000
+# Per-attempt Gemini timeout. Flash-lite normally answers in 2-8s; 20s is a
+# generous ceiling - waiting longer never rescued a request in practice.
+REQUEST_TIMEOUT_MS = 20_000
+# Hard wall-clock budget for the whole request (all attempts + backoff).
+# Kept below the frontend's 60s abort so the client always receives a real
+# JSON error instead of a network timeout.
+TOTAL_DEADLINE_SECONDS = 40
 
 # Strips leading numbering/bullets ("1.", "2)", "-") that models sometimes add.
 _NUMBERED_PREFIX = re.compile(r"^\s*(?:[-•*]\s*)*(?:\d{1,2}[.)]|[-•*])\s*")
@@ -239,12 +245,14 @@ def _parse_response(
     return cleaned[:CAPTION_COUNT], sticker
 
 
-def _call_gemini(prompt: str, mode: str) -> tuple[list[str], StickerInfo | None]:
+def _call_gemini(
+    prompt: str, mode: str, timeout_ms: int = REQUEST_TIMEOUT_MS
+) -> tuple[list[str], StickerInfo | None]:
     """One Gemini round-trip. Raises on transport, API or parse failures."""
     client = genai.Client(
         api_key=settings.ai_api_key,
         http_options=types.HttpOptions(
-            timeout=REQUEST_TIMEOUT_MS,
+            timeout=timeout_ms,
             # No SDK-level retries: free-tier quotas count every request attempt,
             # so retries are handled (and budgeted) by our own loop below.
             retry_options=types.HttpRetryOptions(attempts=1),
@@ -299,13 +307,24 @@ def generate_content(payload: GenerateRequest) -> GenerateResponse:
     )
     captions: list[str] = []
     sticker: StickerInfo | None = None
+    started = time.monotonic()
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        remaining = TOTAL_DEADLINE_SECONDS - (time.monotonic() - started)
+        if remaining <= 1:
+            # Out of budget: return what we have (or a clear error below)
+            # rather than keep the client waiting.
+            logger.warning(
+                "Generation deadline reached after %.0fs (%s captions so far)",
+                time.monotonic() - started, len(captions),
+            )
+            break
         if attempt > 1:
             # Exponential backoff: 2s, 4s, ... bounded by MAX_ATTEMPTS.
-            time.sleep(BACKOFF_SECONDS * (2 ** (attempt - 2)))
+            time.sleep(min(BACKOFF_SECONDS * (2 ** (attempt - 2)), remaining / 2))
         # Each attempt sees the exclusions plus captions already accepted in
-        # this call; later attempts demand stronger novelty.
+        # this call; later attempts demand stronger novelty. The per-call
+        # timeout is clamped to whatever is left of the total budget.
         prompt = _build_prompt(
             prompt_text,
             payload.mode,
@@ -313,7 +332,13 @@ def generate_content(payload: GenerateRequest) -> GenerateResponse:
             stronger=attempt > 1,
         )
         try:
-            batch, found_sticker = _call_gemini(prompt, payload.mode)
+            batch, found_sticker = _call_gemini(
+                prompt,
+                payload.mode,
+                timeout_ms=int(
+                    min(REQUEST_TIMEOUT_MS, (TOTAL_DEADLINE_SECONDS - (time.monotonic() - started)) * 1000)
+                ),
+            )
         except genai_errors.ClientError as exc:
             if exc.code == 429:
                 logger.error("Gemini daily quota exhausted for model %s", settings.gemini_model)

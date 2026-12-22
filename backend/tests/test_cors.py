@@ -50,6 +50,23 @@ def test_preflight_from_configured_frontend_origin_ok():
     assert "content-type" in response.headers["access-control-allow-headers"]
 
 
+def test_preflight_from_production_vercel_origin_ok():
+    """The deployed Vercel frontend must be able to preflight (Issue: 400)."""
+    origin = "https://desimemeai.vercel.app"
+    response = _preflight(origin)
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+    assert "POST" in response.headers["access-control-allow-methods"]
+    assert "content-type" in response.headers["access-control-allow-headers"]
+
+
+def test_simple_response_carries_vercel_origin():
+    """Non-preflight responses must echo the Vercel origin too."""
+    response = client.get("/health", headers={"Origin": "https://desimemeai.vercel.app"})
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "https://desimemeai.vercel.app"
+
+
 def test_preflight_from_drifted_vite_port_ok():
     """The original bug: Vite moved to 5174 because 5173 was busy."""
     response = _preflight("http://localhost:5174")

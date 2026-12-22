@@ -1,18 +1,28 @@
 """Sticker image processing: background removal for uploaded images.
 
 Deliberately separate from caption generation (``meme_service``). No API keys
-are involved here: rembg runs a real local segmentation model (U2Net, ONNX) so
-the extracted subject keeps its natural silhouette with a true alpha channel.
+are involved here: rembg runs a real local segmentation model (U2Net family,
+ONNX) so the extracted subject keeps its natural silhouette with a true alpha
+channel.
 
-The model file (``u2net.onnx``, ~168 MB) is downloaded automatically by rembg
-on first use to ``~/.rembg/models/`` and cached for every later run.
+The model (``u2netp``, ~4.4 MB by default - see ``Settings.cutout_model``) is
+downloaded automatically by rembg on first use to ``~/.rembg/models/`` and
+cached for every later run.
+
+Memory notes (low-memory hosts such as Render free = 512 MB):
+- rembg/onnxruntime are imported lazily, so text-only generation never pays
+  the ~165 MB ML import cost.
+- A process-wide lock serializes inference: two concurrent cutouts would
+  roughly double peak RSS and get the worker OOM-killed.
 """
 
 import io
 import logging
+import threading
 
 from PIL import Image
-from rembg import new_session, remove
+
+from app.core.config import settings
 
 logger = logging.getLogger("desimeme.image_service")
 
@@ -31,14 +41,25 @@ class CutoutError(Exception):
 
 
 _session = None
+_session_lock = threading.Lock()
+# Serializes inference so concurrent uploads can't multiply peak memory.
+_inference_lock = threading.Lock()
 
 
 def _get_session():
-    """Load the U2Net segmentation model once per process."""
+    """Load the segmentation model once per process (lazy: first cutout only)."""
     global _session
     if _session is None:
-        logger.info("Loading background-removal model (u2net)")
-        _session = new_session("u2net")
+        with _session_lock:
+            if _session is None:
+                # Imported here, not at module import: keeps boot fast and
+                # text-only instances light on memory.
+                from rembg import new_session
+
+                logger.info(
+                    "Loading background-removal model (%s)", settings.cutout_model
+                )
+                _session = new_session(settings.cutout_model)
     return _session
 
 
@@ -71,7 +92,13 @@ def extract_subject(data: bytes) -> bytes:
         image.thumbnail((MAX_OUTPUT_SIDE, MAX_OUTPUT_SIDE), Image.LANCZOS)
 
     try:
-        cutout = remove(image, session=_get_session(), post_process_mask=True)
+        # Imported here alongside the lazy session load (see module docstring).
+        from rembg import remove
+
+        with _inference_lock:
+            cutout = remove(image, session=_get_session(), post_process_mask=True)
+    except CutoutError:
+        raise
     except Exception as exc:  # noqa: BLE001 - model/runtime failure
         logger.error("Background removal failed: %s", type(exc).__name__)
         raise CutoutError(
