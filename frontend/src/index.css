@@ -97,7 +97,18 @@ textarea::placeholder { color: #b6a69a; }
 .tpl input[type="file"] { display: none; }
 
 .preview-error { margin: 0; color: #c0392b; font-size: 12px; }
-.preview-actions { display: flex; justify-content: flex-end; }
+.preview-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.share-btn { border-color: rgba(237, 123, 53, .45); color: var(--saffron-dark); font-weight: 700; }
+.share-btn:hover { background: #fff6ee; }
+.share-btn:disabled { opacity: .6; cursor: progress; }
+.share-note { margin: 6px 0 0; color: var(--muted); font-size: 12px; text-align: right; }
+
+/* "Generate 5 More" row (meme + sticker modes) */
+.more-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+.more-btn { display: inline-flex; align-items: center; gap: 6px; }
+.more-btn:disabled { opacity: .6; cursor: progress; }
+.more-row .hint { color: var(--muted); font-size: 12px; }
+.more-row .preview-error { width: 100%; }
 
 /* sticker upload + cutout flow */
 .sticker-upload-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -130,6 +141,8 @@ footer span:first-child { font-weight: 800; color: #9b7e68; }
   .sticker-upload-row .hint { width: 100%; }
   .template-row { gap: 6px; }
   .tpl { font-size: 11px; padding: 6px 9px; }
-  .preview-actions .generate-btn { width: 100%; justify-content: center; }
+  .preview-actions .generate-btn,
+  .preview-actions .share-btn { width: 100%; justify-content: center; }
+  .share-note { text-align: center; }
   footer { gap: 12px; flex-direction: column; align-items: center; }
 }

@@ -3,6 +3,8 @@ export type GenerateMode = "meme" | "sticker";
 export interface GenerateRequest {
   text: string;
   mode: GenerateMode;
+  /** Punchlines from earlier batches for this prompt; must not be repeated. */
+  exclude_captions?: string[];
 }
 
 export interface StickerInfo {

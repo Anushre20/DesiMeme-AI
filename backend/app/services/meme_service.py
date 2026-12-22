@@ -49,8 +49,20 @@ class _StickerPayload(BaseModel):
     sticker: _GeminiSticker = Field(description="Sticker phrase and expression for this situation")
 
 
-def _build_prompt(text: str, mode: str) -> str:
-    """Prompt for a creative Indian meme writer; five distinct formats required."""
+def _build_prompt(
+    text: str,
+    mode: str,
+    exclude: list[str] | None = None,
+    *,
+    stronger: bool = False,
+) -> str:
+    """Prompt for a creative Indian meme writer; five distinct formats required.
+
+    ``exclude`` carries punchlines already generated for this prompt (earlier
+    batches). ``stronger`` tightens the novelty wording on retry attempts when
+    the model kept returning near-duplicates.
+    """
+    exclude = [c for c in (exclude or []) if c.strip()]
     sticker_rule = ""
     json_example = '{"captions": ["...", "...", "...", "...", "..."]}'
     if mode == "sticker":
@@ -63,6 +75,35 @@ def _build_prompt(text: str, mode: str) -> str:
             '{"captions": ["...", "...", "...", "...", "..."], '
             '"sticker": {"text": "punchy phrase", "emoji": "😂"}}'
         )
+
+    styles_rule = (
+        "- Use five distinct styles, one per caption: (1) POV opener, (2) relatable reaction, "
+        "(3) sarcastic one-liner, (4) dramatic exaggeration, (5) conversational humour."
+    )
+    novelty_block = ""
+    if exclude:
+        listed = "\n".join(f"{i}. {c}" for i, c in enumerate(exclude, 1))
+        retry_rule = (
+            "- Do not rephrase, lightly edit or swap words in any excluded caption - "
+            "every single line must be a genuinely different joke.\n"
+            if stronger
+            else ""
+        )
+        styles_rule = (
+            "- Vary the humour style across captions (POV, reaction, sarcasm, dramatic "
+            "exaggeration, wordplay, conversational humour) - but never copy the shape "
+            "of an excluded line."
+        )
+        novelty_block = f"""
+Already used captions for this situation - every one of them is OFF LIMITS:
+{listed}
+
+Freshness rules:
+- None of the captions above may be repeated, reworded or restructured: no shared joke, setup, wording or concept.
+- Explore brand-new joke angles, scenarios, reactions and humour styles; do not simply change a few words of an excluded line.
+- Keep writing about the same original situation and context, in the same language mix (Hindi, Hinglish, English) as before.
+{retry_rule}"""
+
     return f"""You are a witty Indian meme writer for desi social media - Instagram captions, WhatsApp group forwards and Twitter/X punchlines.
 
 Write meme captions for this situation:
@@ -72,7 +113,7 @@ Situation (may be Hindi, Hinglish or English):
 
 Rules:
 - Write exactly {CAPTION_COUNT} captions, each clearly different from the others.
-- Use five distinct styles, one per caption: (1) POV opener, (2) relatable reaction, (3) sarcastic one-liner, (4) dramatic exaggeration, (5) conversational humour.
+{styles_rule}
 - Mirror the language of the situation: Hindi in Devanagari, Hinglish, English or a natural mix - keep its vibe.
 - Short and punchy: max 15 words, each caption works on its own as a meme line.
 - Natural, witty and specific to this situation - like a funny friend texting, not a brand account.
@@ -80,9 +121,40 @@ Rules:
 - No generic filler jokes; every caption must fit this exact situation.
 - Friendly humour only: nothing offensive, hateful, abusive or targeted at any person or group.
 - At most one emoji per caption, only if it truly fits.
-{sticker_rule}
+{sticker_rule}{novelty_block}
 Return only the JSON object, no other text:
 {{{json_example}}}"""
+
+
+def _normalize(caption: str) -> str:
+    """Casefolded caption with punctuation collapsed, for duplicate checks."""
+    text = re.sub(r"[^\w\s]", " ", caption.casefold(), flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _too_similar(
+    candidate: str,
+    seen: list[tuple[str, frozenset[str]]],
+    threshold: float = 0.6,
+) -> bool:
+    """True when a candidate duplicates or heavily overlaps an existing caption.
+
+    ``seen`` holds (normalized text, word set) pairs for both the excluded
+    captions and everything accepted in this call.
+    """
+    norm = _normalize(candidate)
+    if not norm:
+        return True
+    words = frozenset(norm.split())
+    for other_norm, other_words in seen:
+        if other_norm == norm:
+            return True
+        if not words or not other_words:
+            continue
+        overlap = len(words & other_words) / len(words | other_words)
+        if overlap >= threshold:
+            return True
+    return False
 
 
 def _strip_noise(caption: str) -> str:
@@ -207,10 +279,23 @@ def generate_content(payload: GenerateRequest) -> GenerateResponse:
             detail="AI generation is not configured: set AI_API_KEY in backend/.env and restart the server.",
         )
 
-    prompt = _build_prompt(payload.text.strip(), payload.mode)
+    exclude = [
+        _strip_noise(c)
+        for c in payload.exclude_captions
+        if isinstance(c, str) and c.strip()
+    ][:200]
+    # Normalized view of everything that must never appear again: the excluded
+    # punchlines from earlier batches plus whatever this call accepts.
+    seen: list[tuple[str, frozenset[str]]] = []
+    for caption in exclude:
+        norm = _normalize(caption)
+        if norm and all(norm != s for s, _ in seen):
+            seen.append((norm, frozenset(norm.split())))
+
+    prompt_text = payload.text.strip()
     logger.info(
-        "Generating %s captions (mode=%s) with model=%s",
-        CAPTION_COUNT, payload.mode, settings.gemini_model,
+        "Generating %s captions (mode=%s, exclude=%s) with model=%s",
+        CAPTION_COUNT, payload.mode, len(exclude), settings.gemini_model,
     )
     captions: list[str] = []
     sticker: StickerInfo | None = None
@@ -219,6 +304,14 @@ def generate_content(payload: GenerateRequest) -> GenerateResponse:
         if attempt > 1:
             # Exponential backoff: 2s, 4s, ... bounded by MAX_ATTEMPTS.
             time.sleep(BACKOFF_SECONDS * (2 ** (attempt - 2)))
+        # Each attempt sees the exclusions plus captions already accepted in
+        # this call; later attempts demand stronger novelty.
+        prompt = _build_prompt(
+            prompt_text,
+            payload.mode,
+            exclude=exclude + captions,
+            stronger=attempt > 1,
+        )
         try:
             batch, found_sticker = _call_gemini(prompt, payload.mode)
         except genai_errors.ClientError as exc:
@@ -253,19 +346,36 @@ def generate_content(payload: GenerateRequest) -> GenerateResponse:
             continue
         if sticker is None and found_sticker is not None:
             sticker = found_sticker
-        if len(batch) > len(captions):
-            captions = batch
+
+        # Drop anything that duplicates an excluded or already-accepted caption
+        # (exact match after normalization, or heavy word overlap).
+        fresh: list[str] = []
+        for caption in batch:
+            if len(captions) + len(fresh) >= CAPTION_COUNT:
+                break
+            if _too_similar(caption, seen):
+                continue
+            norm = _normalize(caption)
+            seen.append((norm, frozenset(norm.split())))
+            fresh.append(caption)
+        captions.extend(fresh)
+
         if len(captions) >= CAPTION_COUNT and (payload.mode != "sticker" or sticker is not None):
             break
         logger.warning(
-            "Gemini returned %s usable captions (attempt %s/%s), wanted %s",
-            len(batch),
+            "Gemini returned %s fresh captions (attempt %s/%s), wanted %s",
+            len(fresh),
             attempt,
             MAX_ATTEMPTS,
             CAPTION_COUNT,
         )
 
     if not captions:
+        if exclude:
+            raise HTTPException(
+                status_code=502,
+                detail="Could not create fresh punchlines right now. Please try again in a moment.",
+            )
         raise HTTPException(
             status_code=502,
             detail="Meme generation failed right now. Please try again in a moment.",
@@ -275,8 +385,13 @@ def generate_content(payload: GenerateRequest) -> GenerateResponse:
     if payload.mode == "sticker" and sticker is None:
         logger.warning("No sticker phrase in the response; the UI will fall back to captions")
 
+    message = (
+        f"Generated {len(captions)} brand-new punchlines, none repeated ✨"
+        if exclude
+        else f"Generated {len(captions)} fresh captions just for you ✨"
+    )
     return GenerateResponse(
-        message=f"Generated {len(captions)} fresh captions just for you ✨",
+        message=message,
         mode=payload.mode,
         captions=captions,
         image_url=None,

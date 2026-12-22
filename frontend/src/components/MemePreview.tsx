@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import { Download, Upload, X } from "lucide-react";
-import { MEME_TEMPLATES, drawMeme, downloadPng, waitForFonts } from "../lib/canvasRenderer";
+import { Download, Share2, Upload, X } from "lucide-react";
+import {
+  MEME_TEMPLATES,
+  canvasToPngBlob,
+  drawMeme,
+  downloadPng,
+  waitForFonts,
+} from "../lib/canvasRenderer";
+import { shareGeneratedImage } from "../lib/shareImage";
 
 interface Props {
   caption: string;
@@ -22,6 +29,8 @@ export default function MemePreview({
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareNote, setShareNote] = useState("");
 
   // Load a user-uploaded background (data URL -> HTMLImageElement).
   useEffect(() => {
@@ -94,6 +103,31 @@ export default function MemePreview({
     }
   };
 
+  const handleShare = async () => {
+    if (!canvasRef.current || sharing || saving) return;
+    setSharing(true);
+    setShareNote("");
+    try {
+      // Same canvas blob the download uses -> shared file matches the preview.
+      const blob = await canvasToPngBlob(canvasRef.current);
+      const outcome = await shareGeneratedImage(blob, {
+        filename: `desimeme-meme-${Date.now()}.png`,
+        title: "DesiMeme AI meme",
+        text: caption,
+      });
+      if (outcome === "unsupported") {
+        setShareNote(
+          "Native sharing isn't available in this browser. Use Download Meme, then share the file from your device."
+        );
+      }
+      // "shared" and "cancelled" (user closed the sheet) show no message.
+    } catch {
+      setShareNote("Couldn't open the share sheet. Use Download Meme instead.");
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
     <div className="preview-box">
       <div className="preview-head">
@@ -136,10 +170,23 @@ export default function MemePreview({
         </p>
       )}
       <div className="preview-actions">
+        <button
+          type="button"
+          className="secondary-btn share-btn"
+          onClick={handleShare}
+          disabled={sharing || saving}
+        >
+          <Share2 size={16} /> {sharing ? "Opening…" : "Share"}
+        </button>
         <button type="button" className="generate-btn" onClick={handleDownload} disabled={saving}>
           <Download size={16} /> {saving ? "Preparing…" : "Download Meme"}
         </button>
       </div>
+      {shareNote && (
+        <p className="share-note" role="status">
+          {shareNote}
+        </p>
+      )}
     </div>
   );
 }

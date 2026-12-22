@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import { Download, ImageUp, Loader2, X } from "lucide-react";
+import { Download, ImageUp, Loader2, Share2, X } from "lucide-react";
 import {
+  canvasToPngBlob,
   drawCutoutSticker,
   drawSticker,
   downloadPng,
   loadImage,
   waitForFonts,
 } from "../lib/canvasRenderer";
+import { shareGeneratedImage } from "../lib/shareImage";
 import { removeBackground } from "../services/api";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -29,6 +31,8 @@ export default function StickerPreview({ text, emoji, index }: Props) {
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareNote, setShareNote] = useState("");
 
   // Redraw whenever the punchline or the extracted subject changes.
   useEffect(() => {
@@ -116,6 +120,32 @@ export default function StickerPreview({ text, emoji, index }: Props) {
     }
   };
 
+  const handleShare = async () => {
+    if (!canvasRef.current || sharing || processing || saving) return;
+    setSharing(true);
+    setShareNote("");
+    try {
+      // Identical PNG blob as Download Sticker: alpha channel untouched, no
+      // background flattened in, never converted to JPG.
+      const blob = await canvasToPngBlob(canvasRef.current);
+      const outcome = await shareGeneratedImage(blob, {
+        filename: `desimeme-sticker-${index}.png`,
+        title: "DesiMeme AI sticker",
+        text,
+      });
+      if (outcome === "unsupported") {
+        setShareNote(
+          "Native sharing isn't available in this browser. Use Download sticker, then share the file from your device."
+        );
+      }
+      // "shared" and "cancelled" (user closed the sheet) show no message.
+    } catch {
+      setShareNote("Couldn't open the share sheet. Use Download sticker instead.");
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
     <div className="preview-box">
       <div className="preview-head">
@@ -169,6 +199,14 @@ export default function StickerPreview({ text, emoji, index }: Props) {
       <div className="preview-actions">
         <button
           type="button"
+          className="secondary-btn share-btn"
+          onClick={handleShare}
+          disabled={sharing || processing || saving}
+        >
+          <Share2 size={16} /> {sharing ? "Opening…" : "Share"}
+        </button>
+        <button
+          type="button"
           className="generate-btn"
           onClick={handleDownload}
           disabled={saving || processing}
@@ -176,6 +214,11 @@ export default function StickerPreview({ text, emoji, index }: Props) {
           <Download size={16} /> {saving ? "Preparing…" : `Download sticker ${index}`}
         </button>
       </div>
+      {shareNote && (
+        <p className="share-note" role="status">
+          {shareNote}
+        </p>
+      )}
     </div>
   );
 }

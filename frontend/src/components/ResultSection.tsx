@@ -9,18 +9,34 @@ interface Props {
   loading: boolean;
   error: string;
   onRetry: () => void;
+  /** Changes only on a fresh generation (not on appended batches). */
+  generationId: number;
+  /** "Generate 5 More" loading + error state, separate from the initial load. */
+  moreLoading: boolean;
+  moreError: string;
+  onGenerateMore: () => void;
 }
 
-export default function ResultSection({ result, loading, error, onRetry }: Props) {
+export default function ResultSection({
+  result,
+  loading,
+  error,
+  onRetry,
+  generationId,
+  moreLoading,
+  moreError,
+  onGenerateMore,
+}: Props) {
   const [selected, setSelected] = useState(0);
   const [templateId, setTemplateId] = useState("saffron");
   const [customImageSrc, setCustomImageSrc] = useState<string | null>(null);
 
-  // A fresh generation starts a fresh preview.
+  // A fresh generation starts a fresh preview — but appending a new batch of
+  // punchlines must NOT reset the selection or the chosen meme image.
   useEffect(() => {
     setSelected(0);
     setCustomImageSrc(null);
-  }, [result]);
+  }, [generationId]);
 
   if (loading) {
     return <section className="result-card empty"><div className="loader">✨</div><h3>Finding your funny...</h3><p>Our desi humour engine is warming up.</p></section>;
@@ -51,12 +67,25 @@ export default function ResultSection({ result, loading, error, onRetry }: Props
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(index); } }}
             aria-pressed={index === selected}
           >
-            <span className="option-number">0{index + 1}</span><p>{item}</p>
+            <span className="option-number">{String(index + 1).padStart(2, "0")}</span><p>{item}</p>
             {index === selected
               ? <span className="picked-badge" title="Shown in preview"><Check size={15} /></span>
               : <button title="Copy caption" onClick={(e) => { e.stopPropagation(); navigator.clipboard.writeText(item); }}><Download size={15} /></button>}
           </article>
         ))}
+      </div>
+
+      <div className="more-row">
+        <button
+          type="button"
+          className="secondary-btn more-btn"
+          onClick={onGenerateMore}
+          disabled={moreLoading || loading}
+        >
+          {moreLoading ? "Generating fresh punchlines..." : "✨ Generate 5 More"}
+        </button>
+        {moreLoading && <span className="hint">Keeping your current punchlines right here.</span>}
+        {moreError && <p className="preview-error" role="alert">{moreError}</p>}
       </div>
 
       {isSticker ? (

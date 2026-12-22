@@ -509,8 +509,8 @@ export async function waitForFonts(): Promise<void> {
   }
 }
 
-/** Export the canvas as a real PNG file and trigger a download. */
-export function downloadPng(canvas: HTMLCanvasElement, filename: string): Promise<void> {
+/** Export the canvas as a real PNG Blob (alpha channel preserved). */
+export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     if (typeof canvas.toBlob !== "function") {
       reject(new Error("PNG export is not supported in this browser."));
@@ -521,15 +521,20 @@ export function downloadPng(canvas: HTMLCanvasElement, filename: string): Promis
         reject(new Error("Could not export the PNG image."));
         return;
       }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      resolve();
+      resolve(blob);
     }, "image/png");
   });
+}
+
+/** Export the canvas as a real PNG file and trigger a download. */
+export async function downloadPng(canvas: HTMLCanvasElement, filename: string): Promise<void> {
+  const blob = await canvasToPngBlob(canvas);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }

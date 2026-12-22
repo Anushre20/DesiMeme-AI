@@ -17,12 +17,21 @@ app = FastAPI(
     version="0.1.0",
 )
 
+# Vite auto-increments its port (5173 -> 5174 -> ...) when the preferred port
+# is already in use, and browsers may reach it via localhost, 127.0.0.1 or
+# [::1]. Allow any local dev origin by port while still pinning the configured
+# production origin from .env (FRONTEND_URL) - never a global wildcard.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_url, "http://127.0.0.1:5173"],
+    allow_origins=[
+        settings.frontend_url,
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$",
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["*"],  # POST, OPTIONS, GET, ...
+    allow_headers=["*"],  # Content-Type, Authorization, ...
 )
 
 app.include_router(health.router)
