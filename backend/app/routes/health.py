@@ -1,8 +1,37 @@
+import resource
+
 from fastapi import APIRouter
 
 router = APIRouter(tags=["Health"])
 
 
+def _peak_rss_mb() -> float:
+    """Peak resident set size of this process in MB (portable)."""
+    # ru_maxrss is bytes on macOS, kilobytes on Linux.
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    divisor = 1024 * 1024 if peak > 10**8 else 1024
+    return round(peak / divisor, 1)
+
+
+def _current_rss_mb() -> float | None:
+    """Current RSS in MB (Linux /proc; None where unavailable)."""
+    try:
+        with open("/proc/self/status", encoding="ascii") as status:
+            for line in status:
+                if line.startswith("VmRSS:"):
+                    return round(int(line.split()[1]) / 1024, 1)
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 @router.get("/health")
 def health_check():
-    return {"status": "ok", "message": "DesiMeme AI backend is running"}
+    # status/message are the original contract; rss fields are additive and
+    # help watch memory headroom on small hosts (Render free = 512 MB).
+    return {
+        "status": "ok",
+        "message": "DesiMeme AI backend is running",
+        "rss_mb": _current_rss_mb(),
+        "peak_rss_mb": _peak_rss_mb(),
+    }

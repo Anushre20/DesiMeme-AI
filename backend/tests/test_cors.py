@@ -139,3 +139,12 @@ def test_post_generate_sticker_mode_with_cors_origin(monkeypatch):
     assert len(body["captions"]) == 5
     assert body["sticker"]["emoji"] == "☕"
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_health_reports_memory_fields():
+    """Additive RSS diagnostics for watching headroom on 512 MB hosts."""
+    response = client.get("/health")
+    body = response.json()
+    assert body["status"] == "ok"  # original contract intact
+    assert body["message"] == "DesiMeme AI backend is running"
+    assert body["peak_rss_mb"] and body["peak_rss_mb"] > 0

@@ -18,7 +18,9 @@ Memory notes (low-memory hosts such as Render free = 512 MB):
 
 import io
 import logging
+import os
 import threading
+from pathlib import Path
 
 from PIL import Image
 
@@ -45,6 +47,12 @@ _session_lock = threading.Lock()
 # Serializes inference so concurrent uploads can't multiply peak memory.
 _inference_lock = threading.Lock()
 
+# Model bundled with the repo (backend/assets/rembg/models/<name>/<name>.onnx).
+# Using it removes the runtime download: on some hosts (observed on Render)
+# fetching from GitHub took many minutes, so the first cutout hung until the
+# client gave up - and a fresh instance repeated the whole dance.
+_BUNDLED_HOME = Path(__file__).resolve().parents[2] / "assets" / "rembg"
+
 
 def _get_session():
     """Load the segmentation model once per process (lazy: first cutout only)."""
@@ -56,6 +64,22 @@ def _get_session():
                 # text-only instances light on memory.
                 from rembg import new_session
 
+                bundled = (
+                    _BUNDLED_HOME
+                    / "models"
+                    / settings.cutout_model
+                    / f"{settings.cutout_model}.onnx"
+                )
+                if bundled.exists():
+                    # rembg resolves models from <REMBG_HOME>/models/<name>/;
+                    # point it at the bundled copy so nothing is downloaded.
+                    # An explicit REMBG_HOME in the environment still wins.
+                    os.environ.setdefault("REMBG_HOME", str(_BUNDLED_HOME))
+                else:
+                    logger.warning(
+                        "Bundled model not found at %s - rembg will download it",
+                        bundled,
+                    )
                 logger.info(
                     "Loading background-removal model (%s)", settings.cutout_model
                 )

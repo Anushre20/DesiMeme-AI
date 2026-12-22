@@ -81,3 +81,36 @@ def test_cutout_is_separate_from_caption_service():
     """Image processing must not leak into the Gemini caption service."""
     assert not hasattr(image_service, "generate_content")
     assert "image_service" not in dir(__import__("app.services.meme_service", fromlist=["x"]))
+
+
+def test_bundled_model_ships_with_repo():
+    """The default cutout model must be bundled - no runtime GitHub download.
+
+    On Render the download from GitHub took minutes (or never finished), so
+    the first cutout request hung until the client gave up.
+    """
+    from app.core.config import settings
+
+    bundled = (
+        image_service._BUNDLED_HOME
+        / "models"
+        / settings.cutout_model
+        / f"{settings.cutout_model}.onnx"
+    )
+    assert bundled.is_file(), f"missing bundled model: {bundled}"
+    assert bundled.stat().st_size > 1_000_000, "bundled model looks truncated"
+
+
+def test_bundled_u2netp_matches_rembg_checksum():
+    """Guard against a corrupted/replaced asset (rembg's known md5)."""
+    import hashlib
+
+    from app.core.config import settings
+
+    if settings.cutout_model != "u2netp":
+        pytest.skip("checksum known only for u2netp")
+    path = (
+        image_service._BUNDLED_HOME / "models" / "u2netp" / "u2netp.onnx"
+    )
+    digest = hashlib.md5(path.read_bytes()).hexdigest()
+    assert digest == "8e83ca70e441ab06c318d82300c84806"
