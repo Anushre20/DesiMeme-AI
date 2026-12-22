@@ -123,6 +123,12 @@ def _get_session():
                 # default thread-per-core pool would thrash and waste memory.
                 opts.intra_op_num_threads = 1
                 opts.inter_op_num_threads = 1
+                # Measured: with the memory pattern enabled, ORT's SECOND
+                # inference allocates a ~180 MB persistent pattern buffer
+                # (run peaks: 265 -> 461 MB locally; on a 512 MB host that
+                # crosses the limit and gets the process OOM-killed). Without
+                # it peaks stay ~285 MB and flat across runs.
+                opts.enable_mem_pattern = False
                 logger.info(
                     "Loading background-removal model (%s)", settings.cutout_model
                 )
