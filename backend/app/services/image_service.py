@@ -133,10 +133,24 @@ def extract_subject(data: bytes) -> bytes:
 
     try:
         # Imported here alongside the lazy session load (see module docstring).
+        # Each heavy dependency is imported separately so /health can show
+        # exactly which one is slow on a constrained host.
         _mark("pre_import", t0)
-        import onnxruntime  # noqa: F401  (imported first: biggest dependency)
+        import onnxruntime  # noqa: F401  (biggest dependency, ~140 MB)
 
         _mark("ort_imported", t0)
+        import numpy  # noqa: F401
+
+        _mark("numpy_imported", t0)
+        import scipy.ndimage  # noqa: F401
+
+        _mark("scipy_imported", t0)
+        import numba  # noqa: F401  (pymatting dependency)
+
+        _mark("numba_imported", t0)
+        import pymatting  # noqa: F401
+
+        _mark("pymatting_imported", t0)
         from rembg import remove
 
         _mark("rembg_imported", t0)
